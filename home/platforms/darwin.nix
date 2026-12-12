@@ -70,6 +70,21 @@
       "CMake projects=$tmp/cmake.json" "Rust projects=$tmp/rust.json"
   '';
 
+  # Tailscale here is the standalone macOS app, which ships its CLI inside the
+  # bundle and puts nothing on PATH; `t3 pair --tailscale` (and so t3-pair)
+  # runs `tailscale status` and fails without it. Forward to the app's CLI
+  # rather than installing pkgs.tailscale, whose CLI can't talk to the app.
+  home.packages = [
+    (pkgs.writeShellScriptBin "tailscale" ''
+      app=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+      if [ ! -x "$app" ]; then
+        echo "tailscale: $app not found; install the Tailscale app" >&2
+        exit 127
+      fi
+      exec "$app" "$@"
+    '')
+  ];
+
   # Login shells that never read .zshrc still need Homebrew.
   programs.zsh.profileExtra = ''
     eval "$(/opt/homebrew/bin/brew shellenv)"
