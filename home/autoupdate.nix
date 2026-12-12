@@ -69,7 +69,14 @@ in
     };
 
     systemd.user.services.nix-config-autoupdate = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
-      Unit.Description = "Pull nix-config and switch home-manager";
+      Unit = {
+        Description = "Pull nix-config and switch home-manager";
+        # The switch runs inside this unit. When it changes the unit (as
+        # adding NIX_CONFIG_LAYOUT did on 2026-12-12), the default switch
+        # method stops it mid-activation and leaves it failed; keep the old
+        # process instead; the next run uses the new definition.
+        X-SwitchMethod = "keep-old";
+      };
       Service = {
         Type = "oneshot";
         ExecStart = command;
