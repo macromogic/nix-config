@@ -2,7 +2,7 @@
 #
 # With no HOST, uses the hosts in $T3_HOSTS (space separated; set it in
 # ~/.zshrc_host, since this repository names no machines). For each host:
-#   1. nix-config-update: pull nix-config and switch, so the new t3 is
+#   1. nix-config-update: update nix-config and switch, so the new t3 is
 #      installed (the daily timer does this too; skip with --no-switch).
 #   2. Compare the running t3-server with the installed t3 (the check in
 #      autoupdate.sh).

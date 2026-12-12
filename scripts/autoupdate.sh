@@ -1,14 +1,19 @@
-# Fast-forward this machine's nix-config checkout to origin/main and switch
-# to it, then fast-forward its other checkouts (home/clones.nix). Run daily
-# by a launchd agent / systemd user timer (autoupdate.nix).
+# Bring this machine's nix-config up to origin/main and switch to it, then
+# fast-forward its other checkouts (home/clones.nix). Run daily by a launchd
+# agent / systemd user timer (autoupdate.nix).
+# NIX_CONFIG_LAYOUT=checkout (default): fast-forward the nix-config checkout.
 # Skips when the checkout has uncommitted changes or unpushed commits; on a
-# failed switch, resets the checkout so the next run retries. Posts to
+# failed switch, resets the checkout so the next run retries.
+# NIX_CONFIG_LAYOUT=wrapper: the machine's own flake (lib.mkLocalHome) is at
+# NIX_CONFIG_REPO; bump its nix-config input, switching only when that moved,
+# and put the old flake.lock back on a failed switch. Its local modules may
+# carry edits not yet switched; this switch applies them too. Posts to
 # Discord on a failed switch, a failed checkout hook or a t3-server left on an
 # old t3: through Switchboard (topic nix-config) when switchboard-notify is
 # configured and the send works, else to DISCORD_WEBHOOK_NIX_CONFIG from
 # ~/.zshrc_secrets.
 
-repo=${NIX_CONFIG_REPO:?} name=${NIX_CONFIG_NAME:?}
+repo=${NIX_CONFIG_REPO:?} name=${NIX_CONFIG_NAME:?} layout=${NIX_CONFIG_LAYOUT:-checkout}
 # Timers start with a bare PATH; home-manager and nix live outside it.
 export PATH="$PATH:$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin"
 
@@ -54,6 +59,56 @@ t3_server_outdated() {
   [[ $running != *"$installed"* ]]
 }
 
+check_t3_server() {
+  if t3_server_outdated; then
+    log "t3-server still runs the previous t3; restart it to update"
+    notify "T3 update waiting on $(hostname -s)" \
+      "A new t3 is installed. Restart when no agent is running: systemctl --user restart t3-server"
+  fi
+}
+
+# The nix-config revision a flake.lock pins (narHash for a path: input),
+# whatever its node is called.
+locked_nix_config() {
+  [[ -f flake.lock ]] || return 0
+  jq -r '.nodes[.nodes[.root].inputs["nix-config"] // ""].locked | (.rev // (.narHash | values | ltrimstr("sha256-")) // empty)' flake.lock
+}
+
+update_wrapper() {
+  cd "$repo"
+  if [[ ! -f flake.nix ]]; then
+    log "no flake.nix in $repo, skipped"
+    return 1
+  fi
+  backup=$(mktemp)
+  trap 'rm -f "$backup"' EXIT
+  had_lock=0
+  if [[ -f flake.lock ]]; then
+    cp flake.lock "$backup"
+    had_lock=1
+  fi
+  before=$(locked_nix_config)
+
+  # A flake.nix without a nix-config input fails here, with errexit.
+  nix flake update nix-config
+  target=$(locked_nix_config)
+  if [[ -n $before && $target == "$before" ]]; then
+    log "up to date at ${before:0:7}"
+    return 0
+  fi
+
+  if home-manager switch --flake ".#$name"; then
+    log "switched ${before:0:7} -> ${target:0:7}"
+    check_t3_server
+  else
+    if [[ $had_lock == 1 ]]; then cp "$backup" flake.lock; else rm -f flake.lock; fi
+    log "switch to ${target:0:7} failed; flake.lock put back at ${before:0:7}"
+    notify "nix-config update failed on $(hostname -s)" \
+      "home-manager switch to nix-config ${target:0:7} failed; $repo/flake.lock left at ${before:0:7}. See the autoupdate log." error
+    return 1
+  fi
+}
+
 update_nix_config() {
   cd "$repo"
   branch=$(git symbolic-ref --short HEAD)
@@ -86,11 +141,7 @@ update_nix_config() {
   git update-ref refs/remotes/origin/main "$target"
   if home-manager switch --flake ".#$name"; then
     log "switched ${before:0:7} -> ${target:0:7}"
-    if t3_server_outdated; then
-      log "t3-server still runs the previous t3; restart it to update"
-      notify "T3 update waiting on $(hostname -s)" \
-        "A new t3 is installed. Restart when no agent is running: systemctl --user restart t3-server"
-    fi
+    check_t3_server
   else
     git reset --quiet --keep "$before"
     log "switch to ${target:0:7} failed; checkout reset to ${before:0:7}"
@@ -102,7 +153,11 @@ update_nix_config() {
 
 # A subshell outside any `||`, so errexit still applies inside it.
 set +e
-(update_nix_config)
+case $layout in
+  checkout) (update_nix_config) ;;
+  wrapper) (update_wrapper) ;;
+  *) log "unknown NIX_CONFIG_LAYOUT=$layout"; false ;;
+esac
 status=$?
 set -e
 # After the switch, so a new manifest or tool is already in place.

@@ -1,6 +1,7 @@
-# Daily pull-and-switch of this checkout at 07:00 Indianapolis time, hours
-# after the GitHub job that updates flake.lock
-# (.github/workflows/update-inputs.yml, 02:17 UTC).
+# Daily update-and-switch at 07:00 Indianapolis time, hours after the
+# GitHub job that updates flake.lock (.github/workflows/update-inputs.yml,
+# 02:17 UTC): pulls this checkout, or on a machine with its own flake
+# (flake.nix: lib.mkLocalHome) bumps that flake's nix-config input.
 { config, lib, pkgs, ... }:
 
 let
@@ -11,6 +12,7 @@ let
   env = {
     NIX_CONFIG_REPO = "${config.home.homeDirectory}/${cfg.repo}";
     NIX_CONFIG_NAME = cfg.name;
+    NIX_CONFIG_LAYOUT = cfg.layout;
   };
   autoupdate = pkgs.writeShellApplication {
     name = "nix-config-autoupdate";
@@ -26,7 +28,16 @@ in
     };
     repo = lib.mkOption {
       type = lib.types.str;
-      description = "Path of the nix-config checkout, relative to $HOME.";
+      description = "Path of the flake to switch (the nix-config checkout, or the machine's own flake), relative to $HOME.";
+    };
+    layout = lib.mkOption {
+      type = lib.types.enum [ "checkout" "wrapper" ];
+      default = "checkout";
+      description = ''
+        How this machine gets nix-config: a checkout of it that autoupdate
+        pulls, or a machine-local flake with a nix-config input that
+        autoupdate bumps (lib.mkLocalHome).
+      '';
     };
     autoUpdate = lib.mkEnableOption "the daily pull-and-switch" // { default = true; };
   };
@@ -34,10 +45,11 @@ in
   config = lib.mkIf cfg.autoUpdate {
     home.packages = [
       autoupdate
-      # The same pull-and-switch by hand: output to the terminal, no Discord post.
+      # The same update-and-switch by hand: output to the terminal, no Discord post.
       (pkgs.writeShellScriptBin "nix-config-update" ''
         export NIX_CONFIG_REPO=${lib.escapeShellArg env.NIX_CONFIG_REPO}
         export NIX_CONFIG_NAME=${lib.escapeShellArg env.NIX_CONFIG_NAME}
+        export NIX_CONFIG_LAYOUT=${lib.escapeShellArg env.NIX_CONFIG_LAYOUT}
         export AUTOUPDATE_NOTIFY=0
         exec ${lib.getExe autoupdate} "$@"
       '')

@@ -5,8 +5,5 @@
 {
   imports = [ ./tailscale-userspace.nix ];
 
-  home.file = lib.genAttrs (import ./../agents/targets.nix) (_: {
-    # Appended to the shared agent instructions from common.nix.
-    text = lib.mkAfter (builtins.readFile ./../agents/shared-server.md);
-  });
+  nixConfig.agents.notes = lib.mkBefore (builtins.readFile ./../agents/shared-server.md);
 }

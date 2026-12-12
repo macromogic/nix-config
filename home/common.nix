@@ -116,6 +116,16 @@ in
       text = builtins.readFile ./../scripts/t3-pair.sh;
     })
     (writeShellApplication {
+      name = "nix-config-init-local";
+      runtimeInputs = [ coreutils gnused ];
+      # A preset machine starts from its own preset; one that already has
+      # its own flake must name one.
+      text = ''
+        TEMPLATE=${./../templates/local}
+        CURRENT_PRESET=${lib.escapeShellArg (lib.optionalString (config.nixConfig.layout == "checkout") config.nixConfig.name)}
+      '' + builtins.readFile ./../scripts/init-local.sh;
+    })
+    (writeShellApplication {
       name = "t3-update";
       runtimeInputs = [ openssh ];
       text = builtins.readFile ./../scripts/t3-update.sh;
@@ -127,6 +137,16 @@ in
   # `, <cmd>` runs a command from nixpkgs without installing it. Also gives
   # zsh a command-not-found hint naming the package that provides <cmd>.
   programs.nix-index-database.comma.enable = true;
+
+  # A project's toolchain (compilers, SDKs at the versions it needs) lives in
+  # its own flake.nix; `use flake` in its .envrc loads it on cd. nix-direnv
+  # caches the shell and keeps it from being garbage-collected.
+  programs.direnv = {
+    enable = true;
+    nix-direnv.enable = true;
+    # Only "direnv: loading ...", not every exported variable.
+    config.global.hide_env_diff = true;
+  };
 
   # Resolve `nixpkgs#...` (comma, nix shell, nix run) to the pinned input
   # instead of re-downloading the latest unstable tarball.

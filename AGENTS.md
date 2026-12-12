@@ -14,6 +14,11 @@ This project uses Nora for project state tracking (local, not in git).
   revision younger than 7 days.
 - Servers: read-only inspection over SSH is fine; don't change anything
   there. Give me the commands and I run them.
+- Presets in flake.nix are per kind of machine. What only one machine
+  needs goes in that machine's own flake (`lib.mkLocalHome`,
+  `~/.config/nix-local`, made by `nix-config-init-local`), not here; add an
+  option here when several machines want to switch something on or off
+  (like `nixConfig.texliveFull`, `nixConfig.agents.*`).
 - Never manage CUDA (drivers, toolkits) in Nix. I choose the credentials
   and password manager myself; don't set one up.
 - Check changes with `nix build --no-link '.#homeConfigurations."<config>".activationPackage'`

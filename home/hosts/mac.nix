@@ -2,10 +2,8 @@
 { lib, ... }:
 
 {
-  home.file = lib.genAttrs (import ./../../agents/targets.nix) (_: {
-    # Appended to the shared agent instructions from common.nix.
-    text = lib.mkAfter (builtins.readFile ./../../agents/mac.md);
-  }) // lib.genAttrs [ ".claude/skills/ticktick-add-task" ".codex/skills/ticktick-add-task" ] (_: {
-    source = ./../../agents/skills/ticktick-add-task;
-  });
+  nixConfig.agents = {
+    notes = lib.mkBefore (builtins.readFile ./../../agents/mac.md);
+    skills.ticktick-add-task = ./../../agents/skills/ticktick-add-task;
+  };
 }
