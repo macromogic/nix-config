@@ -77,6 +77,33 @@ let
         --prefix PATH : ${lib.makeBinPath agents.t3code.providerPackages}
       ln -s ${unwrapped}/share $out/share
     '';
+  # Managed policy read by every `t3` server (path set in the wrapper above).
+  # T3 enables only Codex and Claude by default; turn Antigravity on
+  # everywhere, since every machine has `agy`. A policy may only add a
+  # provider instance by locking it, so it can't be edited from the UI; to
+  # change it, change it here. Each machine still needs its own `agy` login.
+  # A bad policy keeps the server from starting, so check it at build time.
+  t3ManagedPolicy = pkgs.runCommand "t3-managed-policy.json" {
+    nativeBuildInputs = [ t3code ];
+    policy = builtins.toJSON {
+      schemaVersion = 1;
+      organization = "nix-config";
+      settings."providerInstances.antigravity" = {
+        locked = true;
+        value = {
+          driver = "antigravity";
+          displayName = "Antigravity";
+          enabled = true;
+          config.binaryPath = "agy";
+        };
+      };
+    };
+    passAsFile = [ "policy" ];
+  } ''
+    export HOME=$TMPDIR
+    t3 policy check "$policyPath"
+    cp "$policyPath" $out
+  '';
 in
 {
   home.stateVersion = "25.11";
@@ -164,6 +191,8 @@ in
     # and the desktop app (which picks it up from the login shell).
     T3CODE_TELEMETRY_ENABLED = "false";
   };
+
+  xdg.configFile."t3/managed-policy.json".source = t3ManagedPolicy;
 
   home.file = {
     ".tmux.conf".source = ./../dotfiles/tmux.conf;
