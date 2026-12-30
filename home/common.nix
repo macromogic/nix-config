@@ -56,7 +56,7 @@ let
       unwrapped = agents.t3code.unwrapped;
       node = inputs.llm-agents.inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}.nodejs_24;
     in
-    pkgs.runCommand "t3code-${unwrapped.version}" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
+    pkgs.runCommand "t3code-${unwrapped.version}" { nativeBuildInputs = [ pkgs.makeBinaryWrapper pkgs.python3 ]; } ''
       src=${unwrapped}/libexec/t3code/apps/server
       dst=$out/libexec/t3code/apps/server
       mkdir -p $dst
@@ -65,12 +65,38 @@ let
       done
       cp -r $src/dist $dst/dist
       chmod -R u+w $dst/dist
-      old='const DEFAULT_SESSION_TTL = days(30);'
-      bundle=$(grep -lF "$old" $dst/dist/*.mjs)
-      [ "$(echo "$bundle" | wc -l)" -eq 1 ] || { echo "t3code: session TTL constant not found exactly once" >&2; exit 1; }
-      substituteInPlace "$bundle" --replace-fail "$old" 'const DEFAULT_SESSION_TTL = days(730);'
-      policy='const devPath = yield* option(String$1("T3CODE_DEV_MANAGED_POLICY_PATH")).pipe(orElseSucceed(() => none$1()));'
-      [ "$(grep -F "$policy" $dst/dist/*.mjs | wc -l)" -eq 1 ] || { echo "t3code: unconditional managed policy override not found exactly once; review upstream" >&2; exit 1; }
+      python3 - "$dst/dist" <<'PY'
+      import glob, re, sys
+
+      dist = sys.argv[1]
+      files = sorted(glob.glob(f"{dist}/*.mjs"))
+
+      # Upstream 0.1.17+ minifies dist/*.mjs with Rolldown, so match structurally
+      # around unminified string literals rather than identifier names.
+      ttl_re = re.compile(
+          r"""(class\s+extends\s+[\w$]+\(\)\([`"']t3/auth/SessionStore[`"']\)\s*\{\}[^;]*;"""
+          r"""(?:\s*const\s+[\w$]+\s*=\s*[^;]+;)?"""
+          r"""\s*const\s+[\w$]+\s*=\s*[\w$]+\()30(\)\s*[,;]\s*(?:const\s+)?[\w$]+\s*=\s*[\w$]+\(5\))"""
+      )
+      policy_re = re.compile(
+          r"""\b(?:const|let)\s+[\w$]+\s*=\s*yield\*\s*[\w$]+\([\w$]+\([`"']T3CODE_DEV_MANAGED_POLICY_PATH[`"']\)\)\.pipe\([\w$]+\(\(\)\s*=>\s*[\w$]+\(\)\)\)"""
+      )
+
+      ttl_matches = 0
+      policy_matches = 0
+      for path in files:
+          text = open(path, encoding="utf-8").read()
+          new_text, n = ttl_re.subn(r"\g<1>730\g<2>", text)
+          if n:
+              ttl_matches += n
+              open(path, "w", encoding="utf-8").write(new_text)
+          policy_matches += len(policy_re.findall(text))
+
+      if ttl_matches != 1:
+          sys.exit(f"t3code: session TTL constant not found exactly once (found {ttl_matches})")
+      if policy_matches != 1:
+          sys.exit(f"t3code: unconditional managed policy override not found exactly once (found {policy_matches}); review upstream")
+      PY
       makeWrapper ${lib.getExe node} $out/bin/t3 \
         --add-flags $dst/dist/bin.mjs \
         --set-default T3CODE_DEV_MANAGED_POLICY_PATH ${lib.escapeShellArg "${config.xdg.configHome}/t3/managed-policy.json"} \
